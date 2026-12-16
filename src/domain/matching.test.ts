@@ -72,8 +72,10 @@ it('preserves the bounded session/project/date filters in queue reads', async ()
     sessionId: id,
     startDate: '2026-12-01',
     size: 25,
+    reviewMode: 'candidates',
     unexpected: 'discard',
   });
   expect(String(fetcher.mock.calls[0][0])).toContain('startDate=2026-12-01');
+  expect(String(fetcher.mock.calls[0][0])).toContain('reviewMode=candidates');
   expect(String(fetcher.mock.calls[0][0])).not.toContain('unexpected');
 });

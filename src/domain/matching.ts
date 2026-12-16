@@ -34,6 +34,7 @@ export async function matchingRequest(
     'startDate',
     'endDate',
     'captureId',
+    'reviewMode',
   ])
     if (q[key] !== undefined) params.set(key, String(q[key]));
   let response: Response;
