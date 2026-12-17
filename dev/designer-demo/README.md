@@ -143,3 +143,11 @@ The pinned client shows a ten-segment 1–10 proximity score on every candidate 
 The separately applied shared-dev distractor fixture is documented in `../fixtures/README.md`. Deployment does not generate or reapply demo data.
 
 The same release also includes drag-to-select (explicit confirmation still required) and optional matching notes. **Schema prerequisite:** `20261210120000-optional-matching-note` in the owning Treetracker API PR must be applied before this release; it has been rehearsed and applied to the currently verified shared dev database. It preserves all existing notes, decision/reviewer audit, and request idempotency. Deployment does not run migrations. The local running matching process must be restarted to load the changed validation.
+
+## Operator matching workflow — 17 December 2026
+
+This release pins the side-by-side comparison screen and matching-owner task queues together with the forwarding API. Operators can compare eligible earlier trees, review observations without an eligible tree, or browse all unmatched observations. Photo enlargement, candidate navigation, optional notes, explicit confirmation and next-without-saving are included. Saving advances to the next relevant observation. Eligibility remains same organization/project, six metres, first observation at least thirty days earlier and no newer observation. No additional migration is introduced; the optional-note migration described above is still required and was applied to shared dev.
+
+Use a fresh `RELEASE_TAG`, for example `demo-20261217-operator-matching`, and run `./bin/deploy.sh`. Keep existing private runtime files, Compose project, payment evidence volume and domain routing. No separate native Node restart is needed on the Docker host: deployment recreates changed containers.
+
+Validation: targeted client/owner/proxy checks, PostgreSQL rollback fixture, lint and client/API builds passed. The existing screen was inspected in the browser, but the final updated browser save workflow remains pending following session expiry. Container builds and public login/save checks must be completed on the server. The labelled `Demo · Matching workflow check` project in 00ESEA contains synthetic controls for that test; deployment does not seed or reset them.
