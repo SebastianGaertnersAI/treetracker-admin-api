@@ -4,15 +4,15 @@ The /api/admin-domain routes support organization-scoped views over the new doma
 
 ## Domain ownership
 
-| Capability | Tables or source |
-| --- | --- |
-| Organizations and projects | stakeholder.stakeholder, stakeholder.project |
-| Scoped user permissions | stakeholder.organization_user |
-| Tracking and capture review | field_data.session, session_segment, raw_capture |
-| Dashboard | treetracker.grower_account and treetracker.capture |
-| Contracts and documents | contracts.agreement, contract, contract_document, document |
-| Species | herbarium.species, species_selection, common_name |
-| SaaS accounts and billing | Keycloak role members and Stripe metadata |
+| Capability                  | Tables or source                                           |
+| --------------------------- | ---------------------------------------------------------- |
+| Organizations and projects  | stakeholder.stakeholder, stakeholder.project               |
+| Scoped user permissions     | stakeholder.organization_user                              |
+| Tracking and capture review | field_data.session, session_segment, raw_capture           |
+| Dashboard                   | treetracker.grower_account and treetracker.capture         |
+| Contracts and documents     | contracts.agreement, contract, contract_document, document |
+| Species                     | herbarium.species, species_selection, common_name          |
+| SaaS accounts and billing   | Keycloak role members and Stripe metadata                  |
 
 The API resolves numeric Keycloak organization_id claims to exactly one active Stakeholder UUID. Caller-supplied organization filters cannot override membership. Platform administration requires greenstand-admin. The org-admin-saas role receives organization administrator capabilities. Other org members default to verify_captures, with additional scoped grants in stakeholder.organization_user.
 
@@ -20,25 +20,25 @@ Project and species-selection writes enforce their capabilities. User-permission
 
 ## Routes
 
-| Suffix after /api/admin-domain | Methods | Purpose |
-| --- | --- | --- |
-| /context | GET | Resolved organization and capabilities |
-| /dashboard | GET | Counts and recent captures |
-| /organizations | GET, POST | Stakeholder organization directory |
-| /organizations/:id | PATCH | Edit an organization |
-| /projects | GET, POST | Search and create projects |
-| /projects/:id | PATCH | Versioned project edits |
-| /sessions | GET | Session counts, review and segment area |
-| /sessions/:id/captures | GET | Session captures, capped at 1,000 |
-| /contracts | GET | Agreements and workers |
-| /contracts/:id/documents | GET | Authorized documents |
-| /species | GET, POST | Catalog search and creation |
-| /species/:id | PATCH | Versioned catalog edits |
-| /species-selection | GET, PUT | Scoped selection and inheritance |
-| /organization-users | GET | Approved organization directory |
-| /organization-users/:id | PUT | Scoped permission grants |
-| /saas/users | GET | Platform subscription overview |
-| /subscription-plans | GET | Existing tiers and allowance proposal |
+| Suffix after /api/admin-domain | Methods   | Purpose                                 |
+| ------------------------------ | --------- | --------------------------------------- |
+| /context                       | GET       | Resolved organization and capabilities  |
+| /dashboard                     | GET       | Counts and recent captures              |
+| /organizations                 | GET, POST | Stakeholder organization directory      |
+| /organizations/:id             | PATCH     | Edit an organization                    |
+| /projects                      | GET, POST | Search and create projects              |
+| /projects/:id                  | PATCH     | Versioned project edits                 |
+| /sessions                      | GET       | Session counts, review and segment area |
+| /sessions/:id/captures         | GET       | Session captures, capped at 1,000       |
+| /contracts                     | GET       | Agreements and workers                  |
+| /contracts/:id/documents       | GET       | Authorized documents                    |
+| /species                       | GET, POST | Catalog search and creation             |
+| /species/:id                   | PATCH     | Versioned catalog edits                 |
+| /species-selection             | GET, PUT  | Scoped selection and inheritance        |
+| /organization-users            | GET       | Approved organization directory         |
+| /organization-users/:id        | PUT       | Scoped permission grants                |
+| /saas/users                    | GET       | Platform subscription overview          |
+| /subscription-plans            | GET       | Existing tiers and allowance proposal   |
 
 Lists return rows and hasNext and accept page and size, with sizes 25, 50 or 100. Search and sort fields are allowlisted. Organization filters are UUIDs. Timestamp versions retain database microsecond precision. Species-selection replacement is transactional and serialized per scope.
 
@@ -48,12 +48,12 @@ Inheritance uses an explicit scope setting: project → organization → visible
 
 These prices and tiers already exist in Stripe. This API describes their application allowances.
 
-| Plan | USD/month | Seats | Total captures | Growers | Projects | Wallet |
-| --- | --- | --- | --- | --- | --- | --- |
-| Seed | 9 | 1 | 5,000 | 10 | 1 | No |
-| Root | 29 | 3 | 50,000 | 100 | 5 | No |
-| Base | 69 | 10 | 250,000 | 1,000 | 20 | Yes |
-| Crown | 150 | 25 | 1,000,000 | 5,000 | 100 | Yes |
+| Plan  | USD/month | Seats | Total captures | Growers | Projects | Wallet |
+| ----- | --------- | ----- | -------------- | ------- | -------- | ------ |
+| Seed  | 9         | 1     | 5,000          | 10      | 1        | No     |
+| Root  | 29        | 3     | 50,000         | 100     | 5        | No     |
+| Base  | 69        | 10    | 250,000        | 1,000   | 20       | Yes    |
+| Crown | 150       | 25    | 1,000,000      | 5,000   | 100      | Yes    |
 
 Prices, Seed allowances and Crown's capture allowance are confirmed. Other allowances and wallet availability are proposed. The capture basis is total managed inventory, confirmed by the user. Quota and wallet enforcement depend on agreement of the proposal and the organization subscription authorization work in admin-client #1261 and #1216.
 
@@ -103,7 +103,7 @@ Organization-local names reuse herbarium.common_name and herbarium.organization_
 
 The Herbarium migration 20261122090000-species-selection-options adds species_selection_scope so an explicitly empty custom list remains empty. New callers send inherit:false for custom lists, including empty ones; inherit:true restores the parent/default list. Older empty-array callers retain their previous inheritance behavior. No legacy public schema is extended.
 
-~~~mermaid
+```mermaid
 erDiagram
     HERBARIUM_SPECIES ||--o{ HERBARIUM_COMMON_NAME : names
     HERBARIUM_COMMON_NAME ||--o{ HERBARIUM_ORGANIZATION_SPECIES : scopes
@@ -111,7 +111,7 @@ erDiagram
     STAKEHOLDER_ORGANIZATION ||..o{ HERBARIUM_SPECIES_SELECTION_SCOPE : configures
     STAKEHOLDER_PROJECT |o..o{ HERBARIUM_SPECIES_SELECTION_SCOPE : overrides
     HERBARIUM_SPECIES ||--o{ HERBARIUM_SPECIES_SELECTION : selects
-~~~
+```
 
 New projects created through this API atomically receive an empty project species scope. Species start unselected until explicitly allocated. Editing existing projects does not change their selections. Users can explicitly restore organization/default inheritance.
 
@@ -189,7 +189,7 @@ Measured in dev on disposable fixtures (25 captures, two tags): 258 transaction 
 - Captures: total managed raw captures in organization sessions plus active NDM captures owned by the organization; UUID union counts raw/approved copies once. Pending and rejected captures are included. This is not a monthly upload counter.
 - Growers: unique existing grower accounts visible through active organization membership, legacy primary association, current project enrollment, or organization-session wallet registration, matching the Growers list.
 
-Subscription plans combine these counts with the current Stripe-resolved tier and the configured plan catalog. Usage strictly above a limit is over quota; exactly at it is at quota. Unknown subscription/failed usage reads do not invent zero values or enforce an unknown quota. This adds usage presentation and upgrade guidance; server-side quota enforcement remains separate work.
+Subscription plans combine these counts with the current Stripe-resolved tier and the configured plan catalog. Usage strictly above a limit is over quota; exactly at it is at quota. Unknown subscription/failed usage reads do not invent zero values or enforce an unknown quota. `POST /projects` enforces the project limit on the server: it returns 409 when the organization is at the limit of its plan, and an organization with no active plan gets the Seed limit. One lock per organization covers the count and the insert, so concurrent creates cannot pass the limit. When Stripe cannot be read, no project is created. Server-side enforcement of the capture, grower and seat limits remains separate work.
 
 Dev disposable fixtures verified pending/rejected capture accounting, deduplication after approval, archived project counts, grower-link deduplication, and organization boundaries. No Stripe subscription was changed by the tests.
 
@@ -253,7 +253,6 @@ A grower may have active memberships in several organizations via treetracker.gr
 
 Grower directory/profile and quota usage include active membership links, not just the primary field. Project enrollment and contract creation accept membership in the project's organization even when another organization is primary. Confirmed session/project allocation is the capture ownership source. Verification refuses conflicting session organization/project allocations. New explicit bulk capture allocation requires a project in the requested organization and excludes sessionless legacy captures; an administrator must reconcile those separately. All existing-allocation corrections remain Greenstand-admin only, preview/version checked, explicitly confirmed and audited. This is not delivery of the pending Android offline project-discovery/upload-confirmation protocol or a membership-removal workflow.
 
-
 ## Approved contract capture allocation — 7 December 2026
 
 The Contracts reporting projection now includes `approved_captures` from the owning `contracts.contract_capture` ledger. The scoped/paged `/contracts/:id/captures` endpoint proxies the original bearer token to the owner. Verification still commits NDM approval evidence independently; the owning contract worker reconciles it after commit/recovery, with no local contract-write fallback or synchronous financial side effect.
@@ -261,7 +260,6 @@ The Contracts reporting projection now includes `approved_captures` from the own
 Only matching grower/project/Stakeholder organization captures collected on/after signing count, up to the signed individual quota. Global capture uniqueness and contract-row locking protect replay and quota concurrency. Only one listed signed contract per grower/project is allowed. Administrative session/grower allocation corrections take the same session advisory lock as reconciliation and refuse sessions already counted against a contract. This preserves evidence rather than silently transferring obligations.
 
 Apply Contract API migration `20261207100000-contract-capture-allocation` **before** deploying this API; the required ledger is not optional. A separate owner worker must be enabled. No earnings, payments or proof uploads are implemented by these changes. See the contract service's `docs/contract-capture-allocation.md` and `docs/payment-module-review.md`.
-
 
 ## Manual contract settlement ledger — 7 December 2026
 
