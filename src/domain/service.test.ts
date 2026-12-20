@@ -1,5 +1,6 @@
 import { Pool } from 'pg';
 import { AdminDomainService } from './service';
+import * as checkout from './checkout';
 import { KeycloakRequest } from '../middleware/keycloakMiddleware';
 import { DomainError, projectValues } from './validation';
 const own = '11111111-2222-4333-8444-555555555555';
@@ -12,7 +13,7 @@ const orgUser = {
 } as KeycloakRequest;
 describe('Domain organization boundaries', () => {
   const query = jest.fn();
-  const service = new AdminDomainService(({ query } as unknown) as Pool);
+  const service = new AdminDomainService({ query } as unknown as Pool);
   beforeEach(() => {
     query.mockReset();
   });
@@ -61,7 +62,7 @@ describe('Domain organization boundaries', () => {
 });
 describe('Organization permission defaults', () => {
   const query = jest.fn();
-  const service = new AdminDomainService(({ query } as unknown) as Pool);
+  const service = new AdminDomainService({ query } as unknown as Pool);
   beforeEach(() => query.mockResolvedValue({ rows: [], rowCount: 0 }));
   it('defaults ordinary members to verification and denies project writes', async () => {
     expect(await service.permissions(orgUser, own)).toEqual([
@@ -123,7 +124,7 @@ describe('Species inheritance after catalog hiding', () => {
         },
       ],
     });
-    const service = new AdminDomainService(({ query } as unknown) as Pool);
+    const service = new AdminDomainService({ query } as unknown as Pool);
     jest
       .spyOn(service, 'selectionScope')
       .mockResolvedValue({ organization: own, project: other });
@@ -138,22 +139,29 @@ describe('Species inheritance after catalog hiding', () => {
 
 describe('New project species defaults', () => {
   it('atomically creates an empty project scope rather than inheriting every species', async () => {
-    const query = jest
-      .fn()
-      .mockResolvedValue({ rowCount: 1, rows: [{ id: other }] });
-    const service = new AdminDomainService(({ query } as unknown) as Pool);
+    const query = jest.fn().mockResolvedValue({
+      rowCount: 1,
+      rows: [{ id: other, projects: 0 }],
+    });
+    const service = new AdminDomainService({
+      connect: async () => ({ query, release: jest.fn() }),
+    } as unknown as Pool);
     jest.spyOn(service, 'organization').mockResolvedValue(own);
     jest.spyOn(service, 'requirePermission').mockResolvedValue(undefined);
+    jest
+      .spyOn(checkout, 'contractAccess')
+      .mockResolvedValue({ allowed: false, plan: 'Seed' });
     await service.saveProject(orgUser, undefined, {
       name: 'New project',
       code: 'NEW',
     });
-    expect(query).toHaveBeenCalledTimes(1);
-    expect(query.mock.calls[0][0]).toContain('INSERT INTO stakeholder.project');
-    expect(query.mock.calls[0][0]).toContain(
+    const inserts = query.mock.calls.filter(([sql]) => sql.includes('INSERT'));
+    expect(inserts).toHaveLength(1);
+    expect(inserts[0][0]).toContain('INSERT INTO stakeholder.project');
+    expect(inserts[0][0]).toContain(
       'INSERT INTO herbarium.species_selection_scope',
     );
-    expect(query.mock.calls[0][0]).toContain(
+    expect(inserts[0][0]).toContain(
       'SELECT organization_id,id FROM new_project',
     );
   });
@@ -161,7 +169,7 @@ describe('New project species defaults', () => {
     const query = jest
       .fn()
       .mockResolvedValue({ rowCount: 1, rows: [{ id: other }] });
-    const service = new AdminDomainService(({ query } as unknown) as Pool);
+    const service = new AdminDomainService({ query } as unknown as Pool);
     jest.spyOn(service, 'organization').mockResolvedValue(own);
     jest.spyOn(service, 'requirePermission').mockResolvedValue(undefined);
     await service.saveProject(orgUser, other, {
@@ -176,7 +184,7 @@ describe('New project species defaults', () => {
 describe('Session map organization boundaries', () => {
   it('does not read geometry for a session outside the authorized organization', async () => {
     const query = jest.fn().mockResolvedValue({ rows: [], rowCount: 0 });
-    const service = new AdminDomainService(({ query } as unknown) as Pool);
+    const service = new AdminDomainService({ query } as unknown as Pool);
     jest.spyOn(service, 'organization').mockResolvedValue(own);
     await expect(service.sessionMap(orgUser, other)).rejects.toMatchObject({
       statusCode: 404,
@@ -200,7 +208,7 @@ describe('Session map organization boundaries', () => {
       .fn()
       .mockResolvedValueOnce({ rowCount: 1, rows: [{ organization_id: own }] })
       .mockResolvedValueOnce({ rows: [{ source: 'captures', geometry }] });
-    const service = new AdminDomainService(({ query } as unknown) as Pool);
+    const service = new AdminDomainService({ query } as unknown as Pool);
     jest.spyOn(service, 'organization').mockResolvedValue(own);
     expect(await service.sessionMap(orgUser, other)).toEqual({
       source: 'captures',
@@ -216,7 +224,7 @@ describe('Session map organization boundaries', () => {
 describe('Grower account organization boundaries', () => {
   it('does not load project or device details for an inaccessible grower', async () => {
     const query = jest.fn().mockResolvedValue({ rows: [], rowCount: 0 });
-    const service = new AdminDomainService(({ query } as unknown) as Pool);
+    const service = new AdminDomainService({ query } as unknown as Pool);
     jest.spyOn(service, 'organization').mockResolvedValue(own);
     await expect(service.growerAccount(orgUser, other)).rejects.toMatchObject({
       statusCode: 404,
@@ -233,7 +241,7 @@ describe('Grower account organization boundaries', () => {
       })
       .mockResolvedValueOnce({ rows: [{ id: own, association: 'Assigned' }] })
       .mockResolvedValueOnce({ rows: [{ app_version: 'fixture' }] });
-    const service = new AdminDomainService(({ query } as unknown) as Pool);
+    const service = new AdminDomainService({ query } as unknown as Pool);
     jest.spyOn(service, 'organization').mockResolvedValue(own);
     const r = await service.growerAccount(orgUser, other);
     expect(r.projects).toHaveLength(1);
@@ -246,7 +254,7 @@ describe('Grower account organization boundaries', () => {
 describe('Exact session lookup for verification', () => {
   it('keeps organization scope and validates a session UUID', async () => {
     const query = jest.fn().mockResolvedValue({ rows: [] });
-    const service = new AdminDomainService(({ query } as unknown) as Pool);
+    const service = new AdminDomainService({ query } as unknown as Pool);
     jest.spyOn(service, 'organization').mockResolvedValue(own);
     await service.sessions(orgUser, { sessionId: other });
     expect(query.mock.calls[0][1][0]).toBe(own);

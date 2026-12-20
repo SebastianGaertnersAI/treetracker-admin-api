@@ -2,6 +2,8 @@ import { effectiveSpecies } from './speciesChoices';
 import { Pool } from 'pg';
 import { randomUUID } from 'crypto';
 import { KeycloakRequest } from '../middleware/keycloakMiddleware';
+import { contractAccess } from './checkout';
+import { subscriptionPlans } from './plans';
 import {
   DomainError,
   uuid,
@@ -178,8 +180,54 @@ export class AdminDomainService {
         updated_at=clock_timestamp() WHERE id=$13 AND organization_id=$14 AND updated_at IS NOT DISTINCT FROM $15::timestamptz RETURNING *`,
           [...values, uuid(id), organization, this.version(body)],
         )
-      : await this.pool.query(
-          `WITH new_project AS (
+      : await this.createProject(request, organization as string, values);
+    if (!result.rowCount)
+      throw new DomainError(
+        409,
+        'Project changed or is outside this organization. Refresh before saving.',
+      );
+    return result.rows[0];
+  }
+  private async createProject(
+    request: KeycloakRequest,
+    organization: string,
+    values: unknown[],
+  ) {
+    // Read the plan before the transaction, so that a slow Stripe answer does
+    // not hold the lock. No active plan gets the limit of the first tier.
+    const { plan } = await contractAccess(
+      this,
+      request,
+      { organizationId: organization },
+      false,
+    );
+    const tier =
+      subscriptionPlans.find((item) => item.name === plan) ??
+      subscriptionPlans[0];
+    const client = await this.pool.connect();
+    try {
+      await client.query('BEGIN');
+      // One create at a time for each organization: two requests at the same
+      // moment must not both read a count below the limit.
+      await client.query(
+        'SELECT pg_advisory_xact_lock(hashtextextended($1,0))',
+        [organization + ':projects'],
+      );
+      const usage = await client.query(
+        'SELECT count(*)::int AS projects FROM stakeholder.project WHERE organization_id=$1',
+        [organization],
+      );
+      if (usage.rows[0].projects >= tier.projects)
+        throw new DomainError(
+          409,
+          `Project limit reached: the ${tier.name} plan allows ${
+            tier.projects
+          } ${
+            tier.projects === 1 ? 'project' : 'projects'
+          }, including archived projects. Upgrade the subscription to create more.`,
+        );
+      const result = await client.query(
+        `WITH new_project AS (
         INSERT INTO stakeholder.project
         (name,code,status,description,country,region,starts_on,ends_on,target_trees,target_captures,logo_url,hero_image_url,id,organization_id)
         VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14) RETURNING *
@@ -187,14 +235,16 @@ export class AdminDomainService {
           INSERT INTO herbarium.species_selection_scope(organization_id,project_id)
           SELECT organization_id,id FROM new_project RETURNING project_id
         ) SELECT p.* FROM new_project p JOIN species_scope s ON s.project_id=p.id`,
-          [...values, randomUUID(), organization],
-        );
-    if (!result.rowCount)
-      throw new DomainError(
-        409,
-        'Project changed or is outside this organization. Refresh before saving.',
+        [...values, randomUUID(), organization],
       );
-    return result.rows[0];
+      await client.query('COMMIT');
+      return result;
+    } catch (error) {
+      await client.query('ROLLBACK');
+      throw error;
+    } finally {
+      client.release();
+    }
   }
   async sessions(request: KeycloakRequest, query: Query) {
     const scope = await this.organization(request, query.organizationId);
