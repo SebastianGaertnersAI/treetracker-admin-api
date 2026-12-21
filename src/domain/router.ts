@@ -26,7 +26,11 @@ import { DomainError, uuid } from './validation';
 import { subscriptionPlanCatalog } from './plans';
 import { members, saveMember } from './members';
 import { billingStatus, openBilling, contractAccess } from './checkout';
-import { verificationQueue, verifyCaptures } from './verification';
+import {
+  verificationQueue,
+  verifyCaptures,
+  registerFirstObservations,
+} from './verification';
 import {
   projectGrowers,
   projectGrowerHistory,
@@ -326,6 +330,17 @@ export function createDomainRouter(service: AdminDomainService) {
   router.get(
     '/verification',
     route((req) => verificationQueue(service, req, req.query)),
+  );
+  router.post(
+    '/verification/:requestId/first-observations',
+    route((req) =>
+      registerFirstObservations(
+        service,
+        req,
+        req.params.requestId,
+        req.body.organizationId,
+      ),
+    ),
   );
   router.post(
     '/verification',

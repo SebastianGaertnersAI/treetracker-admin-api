@@ -51,7 +51,7 @@ describe('NDM verification input', () => {
 });
 it('denies organization callers grower transfers before any database access', async () => {
   const query = jest.fn();
-  const service = new AdminDomainService(({ query } as unknown) as Pool);
+  const service = new AdminDomainService({ query } as unknown as Pool);
   await expect(
     transferGrower(
       service,
@@ -63,4 +63,29 @@ it('denies organization callers grower transfers before any database access', as
     ),
   ).rejects.toMatchObject({ statusCode: 403 });
   expect(query).not.toHaveBeenCalled();
+});
+
+it('keeps first observation independent of age and ignores flags on rejection', () => {
+  expect(verificationInput(base).captures[0].first_observation).toBeUndefined();
+  expect(
+    verificationInput({
+      ...base,
+      age: 2,
+      captures: [{ ...base.captures[0], first_observation: true }],
+    }).captures[0].first_observation,
+  ).toBe(true);
+  expect(
+    verificationInput({
+      ...base,
+      decision: 'rejected',
+      rejection_reason: 'Not a tree',
+      captures: [{ ...base.captures[0], first_observation: true }],
+    }).captures[0].first_observation,
+  ).toBeUndefined();
+  expect(() =>
+    verificationInput({
+      ...base,
+      captures: [{ ...base.captures[0], first_observation: 'true' }],
+    }),
+  ).toThrow('First observation');
 });

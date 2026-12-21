@@ -1,3 +1,4 @@
+import { matchingRequest } from './matching';
 import { effectiveSpecies } from './speciesChoices';
 import { createHash, randomUUID } from 'crypto';
 import { AdminDomainService } from './service';
@@ -14,10 +15,21 @@ export function verificationInput(body: Input) {
     body.captures.length > 100
   )
     throw new DomainError(400, 'Select between 1 and 100 captures');
+  if (
+    body.captures.some(
+      (entry: Input) =>
+        entry.first_observation !== undefined &&
+        typeof entry.first_observation !== 'boolean',
+    )
+  )
+    throw new DomainError(400, 'First observation must be true or false');
   const captures = body.captures
     .map((entry: Input) => ({
       id: uuid(entry.id, 'Capture'),
       updated_at: text(entry.updated_at, 'Capture version', true, 100),
+      ...(body.decision === 'approved' && entry.first_observation === true
+        ? { first_observation: true }
+        : {}),
     }))
     .sort((a, b) => a.id.localeCompare(b.id));
   if (new Set(captures.map((x) => x.id)).size !== captures.length)
@@ -91,7 +103,9 @@ export async function verificationQueue(
     `SELECT r.id,r.reference_id,r.image_url,r.lat,r.lon,r.gps_accuracy,r.note,r.extra_attributes,r.captured_at,r.status,r.rejection_reason,
     r.updated_at::text AS updated_at,r.session_id,s.project_id,o.id AS organization_id,o.org_name AS organization_name,
     nullif(trim(concat_ws(' ',g.first_name,g.last_name)),'') AS grower_name,g.id AS grower_account_id,s.device_configuration_id,
-    c.id AS processed_capture_id,c.tree_id,(r.status='unprocessed' AND c.id IS NULL AND (s.project_id IS NULL OR p.id IS NOT NULL)) AS can_review,
+    c.id AS processed_capture_id,c.tree_id,first_review.request_id AS first_observation_request_id,
+    (first_review.request_id IS NOT NULL) AS first_observation,
+(r.status='unprocessed' AND c.id IS NULL AND (s.project_id IS NULL OR p.id IS NOT NULL)) AS can_review,
     (r.status='unprocessed' AND c.id IS NULL AND (s.project_id IS NULL OR p.id IS NOT NULL) AND g.id IS NOT NULL AND s.device_configuration_id IS NOT NULL
       AND r.lat BETWEEN -90 AND 90 AND r.lon BETWEEN -180 AND 180 AND (r.gps_accuracy IS NULL OR r.gps_accuracy BETWEEN 0 AND 32767)) AS can_approve
     FROM field_data.raw_capture r JOIN field_data.session s ON s.id=r.session_id
@@ -100,6 +114,9 @@ export async function verificationQueue(
     LEFT JOIN field_data.wallet_registration w ON w.id=s.originating_wallet_registration_id
     LEFT JOIN treetracker.grower_account g ON g.id=w.grower_account_id
     LEFT JOIN treetracker.capture c ON c.id=r.id
+    LEFT JOIN LATERAL (SELECT v.request_id FROM field_data.capture_verification v
+      WHERE v.capture_id=r.id AND v.decision='approved' AND v.annotations->'first_observation'='true'::jsonb
+      ORDER BY v.created_at DESC LIMIT 1) first_review ON true
     WHERE ($1::uuid IS NULL OR o.id=$1) AND ($2='all' OR r.status=$2) AND ($3::uuid IS NULL OR s.id=$3)
       AND ($4='' OR strpos(lower(concat_ws(' ',g.first_name,g.last_name,o.org_name,r.id::text,s.id::text,r.note)),$4)>0)
       AND ($5::date IS NULL OR r.captured_at>=$5::date) AND ($6::date IS NULL OR r.captured_at<($6::date+1))
@@ -111,7 +128,7 @@ export async function verificationQueue(
     hasNext: result.rows.length > size,
   };
 }
-export async function verifyCaptures(
+async function recordVerification(
   service: AdminDomainService,
   request: KeycloakRequest,
   body: Input,
@@ -250,6 +267,9 @@ export async function verifyCaptures(
         version: row.version,
         audit_id: randomUUID(),
         event_id: randomUUID(),
+        first_observation: input.captures.some(
+          (entry) => entry.id === row.id && entry.first_observation === true,
+        ),
       })),
     );
     if (input.decision === 'approved') {
@@ -326,8 +346,11 @@ export async function verifyCaptures(
     );
     await c.query(
       `INSERT INTO field_data.capture_verification(id,request_id,request_hash,capture_id,organization_id,reviewer_id,decision,rejection_reason,annotations,previous_updated_at)
-      SELECT m.audit_id,$2::uuid,$3,m.id,m.organization_id,$4::uuid,$5,$6,$7::jsonb,m.version
-      FROM jsonb_to_recordset($1::jsonb) AS m(id uuid,organization_id uuid,audit_id uuid,version timestamptz)`,
+      SELECT m.audit_id,$2::uuid,$3,m.id,m.organization_id,$4::uuid,$5,$6,
+        $7::jsonb || CASE WHEN m.first_observation THEN jsonb_build_object('first_observation',true,
+          'first_observation_capture_version',c.updated_at::text) ELSE '{}'::jsonb END,m.version
+      FROM jsonb_to_recordset($1::jsonb) AS m(id uuid,organization_id uuid,audit_id uuid,version timestamptz,first_observation boolean)
+      LEFT JOIN treetracker.capture c ON c.id=m.id`,
       [
         metadata,
         input.requestId,
@@ -352,5 +375,117 @@ export async function verifyCaptures(
     throw error;
   } finally {
     c.release();
+  }
+}
+
+// Approval commits first. A durable audit flag allows safe registration recovery after outages.
+export async function registerFirstObservations(
+  service: AdminDomainService,
+  request: KeycloakRequest,
+  requestId: unknown,
+  organizationId?: unknown,
+) {
+  const verification = uuid(requestId, 'Verification request');
+  const scope = await service.organization(request, organizationId);
+  await service.requirePermission(request, scope, 'verify_captures');
+  const { rows } = await service.pool.query(
+    `SELECT organization_id,count(*)::int AS requested
+    FROM field_data.capture_verification WHERE request_id=$1 AND decision='approved'
+      AND annotations->'first_observation'='true'::jsonb AND ($2::uuid IS NULL OR organization_id=$2)
+    GROUP BY organization_id ORDER BY organization_id`,
+    [verification, scope],
+  );
+  if (!rows.length)
+    throw new DomainError(
+      404,
+      'No first-observation approval found in this organization',
+    );
+  const result = {
+    requested: 0,
+    registered: 0,
+    pending: 0,
+    errors: [] as string[],
+  };
+  for (const row of rows) {
+    result.requested += row.requested;
+    try {
+      const response = (await matchingRequest(
+        request,
+        '/first-observations',
+        {},
+        {
+          organizationId: row.organization_id,
+          verificationRequestId: verification,
+        },
+      )) as { requested: number; registered: number; pending: number };
+      if (
+        response.requested !== row.requested ||
+        !Number.isInteger(response.registered) ||
+        !Number.isInteger(response.pending) ||
+        response.registered < 0 ||
+        response.pending < 0 ||
+        response.registered + response.pending !== row.requested
+      )
+        throw new Error('Invalid registration result');
+      result.registered += response.registered;
+      result.pending += response.pending;
+      if (response.pending)
+        result.errors.push(
+          'Some captures still need tree registration. Retry or review them in Capture Matching.',
+        );
+    } catch {
+      result.pending += row.requested;
+      result.errors.push(
+        'Approval is saved. Tree registration is unavailable; retry to continue.',
+      );
+    }
+  }
+  return result;
+}
+export async function verifyCaptures(
+  service: AdminDomainService,
+  request: KeycloakRequest,
+  body: Input,
+) {
+  const input = verificationInput(body);
+  const flagged = input.captures.some((entry) => entry.first_observation);
+  if (flagged) {
+    const capabilities = (await matchingRequest(request, '/capabilities')) as {
+      firstObservationRegistration?: boolean;
+    };
+    if (!capabilities.firstObservationRegistration)
+      throw new DomainError(
+        503,
+        'Update the matching service before approving first observations',
+      );
+  }
+  const result = await recordVerification(service, request, body);
+  if (!flagged) return result;
+  // Never turn a committed approval into a generic failure or invite another approval.
+  try {
+    return {
+      ...result,
+      first_observations: await registerFirstObservations(
+        service,
+        request,
+        input.requestId,
+        body.organizationId,
+      ),
+    };
+  } catch {
+    const count = input.captures.filter(
+      (entry) => entry.first_observation,
+    ).length;
+    return {
+      ...result,
+      first_observations: {
+        requested: count,
+        registered: 0,
+        pending: count,
+        errors: [
+          'Approval is saved. Tree registration is pending; retry to continue.',
+        ],
+      },
+    };
   }
 }
