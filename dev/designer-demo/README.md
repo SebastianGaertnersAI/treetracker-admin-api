@@ -151,3 +151,13 @@ This release pins the side-by-side comparison screen and matching-owner task que
 Use a fresh `RELEASE_TAG`, for example `demo-20261217-operator-matching`, and run `./bin/deploy.sh`. Keep existing private runtime files, Compose project, payment evidence volume and domain routing. No separate native Node restart is needed on the Docker host: deployment recreates changed containers.
 
 Validation: targeted client/owner/proxy checks, PostgreSQL rollback fixture, lint and client/API builds passed. The existing screen was inspected in the browser, but the final updated browser save workflow remains pending following session expiry. Container builds and public login/save checks must be completed on the server. The labelled `Demo · Matching workflow check` project in 00ESEA contains synthetic controls for that test; deployment does not seed or reset them.
+
+## Verify first-observation release
+
+The pinned client adds a visible first-observation checkbox per eligible capture and a confirmed session-wide draft flag with exceptions across pages. Approval confirms the number of new trees; tree age remains independent. Rejections and unflagged approvals do not create trees.
+
+The Admin API records intent and the exact processed version in the existing verification audit, then forwards registration to the authenticated matching owner. Pending registration survives outages and can be retried from the notice or approved capture cards without approving again. The owner keeps version/organization checks, audit and idempotency. No new migration is required beyond the existing verification/matching audits; owner credentials need read access to verification audit.
+
+Deploy these client/API/owner pins together using a new RELEASE_TAG such as `demo-first-observations-1` and `./bin/deploy.sh`. Existing private files, routing and evidence volume stay in place. The native local matching process requires its usual restart; Docker deployment reloads changed containers.
+
+Checks: nine client/session tests, fourteen API/proxy tests, nine owner authentication/pool tests, changed-source lint, TypeScript/client builds, BDD syntax/traceability, and a real verified-dev transaction fixture covering flags, rejection, older-tree age, outage recovery, stale versions and replay with one tree/audit/outbox. The database fixture rolled back. Browser verification reached the expired Keycloak sign-in page, so updated browser saves and Docker image builds are not claimed here. The new-tree-first matching suggestions remain separate work.
